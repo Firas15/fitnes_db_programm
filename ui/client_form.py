@@ -1,9 +1,9 @@
 """
-Форма добавления / редактирования клиента. v3
-Исправления:
-  - при редактировании дата окончания пересчитывается при любом изменении
-    типа абонемента ИЛИ даты оформления — статус всегда актуальный
-  - при добавлении создаётся первый платёж автоматически
+Форма добавления / редактирования клиента. v4
+- Список абонементов берётся из БД (таблица price_list)
+- Студенческий чекбокс убран; скидка вводится вручную если нужна
+- Тип с duration_months=0 (разовое) не ставит дату окончания
+- Отображение «(студ)» если название содержит «студ» (без учёта регистра)
 """
 import tkinter as tk
 from tkinter import ttk, messagebox
@@ -11,7 +11,6 @@ from datetime import date
 import calendar
 
 import database as db
-import config as cfg
 
 C_BG     = "#ffffff"
 C_HEADER = "#1a3a5c"
@@ -21,9 +20,9 @@ FONT     = ("Segoe UI", 10)
 FONT_B   = ("Segoe UI", 10, "bold")
 
 STATUS_PREVIEW = {
-    "active":   ("🟢 Будет активным",    "#1a5c35"),
-    "expiring": ("🟡 Скоро закончится",  "#7d6608"),
-    "expired":  ("🔴 Уже истёк",         "#922b21"),
+    "active":   ("🟢 Будет активным",   "#1a5c35"),
+    "expiring": ("🟡 Скоро закончится", "#7d6608"),
+    "expired":  ("🔴 Уже истёк",        "#922b21"),
 }
 
 
@@ -48,6 +47,12 @@ def _parse_date(s: str):
     return None
 
 
+def _load_price_items():
+    """Вернуть [(name, price, duration_months), ...] из БД."""
+    return [(r["name"], r["price"], r["duration_months"])
+            for r in db.get_price_list(active_only=True)]
+
+
 class ClientForm:
     def __init__(self, parent, user: dict, client=None, on_save=None):
         self.parent    = parent
@@ -55,6 +60,8 @@ class ClientForm:
         self.client    = client
         self.on_save   = on_save
         self.edit_mode = client is not None
+
+        self._price_items = _load_price_items()   # [(name, price, months), ...]
 
         self.win = tk.Toplevel(parent)
         self.win.title("Редактировать клиента" if self.edit_mode else "Добавить клиента")
@@ -86,7 +93,7 @@ class ClientForm:
                      font=FONT, anchor="w").grid(row=row, column=0, sticky="w", pady=5)
 
         def entry(row):
-            e = ttk.Entry(body, font=FONT, width=30)
+            e = ttk.Entry(body, font=FONT, width=32)
             e.grid(row=row, column=1, sticky="ew", padx=(10, 0), pady=5)
             return e
 
@@ -110,61 +117,66 @@ class ClientForm:
         self._sub_start.insert(0, date.today().strftime("%d.%m.%Y"))
         tk.Label(body, text="ДД.ММ.ГГГГ", bg=C_BG, fg="#95a5a6",
                  font=("Segoe UI", 8)).grid(row=3, column=2, padx=4)
-        # пересчёт при любом изменении поля
-        self._sub_start.bind("<FocusOut>",  lambda _: self._calc_end())
+        self._sub_start.bind("<FocusOut>",   lambda _: self._calc_end())
         self._sub_start.bind("<KeyRelease>", lambda _: self._calc_end())
 
         # Тип абонемента
         lbl(4, "Тип абонемента *")
-        self._sub_type = ttk.Combobox(
-            body, values=list(cfg.SUBSCRIPTION_MONTHS.keys()),
-            state="readonly", font=FONT, width=28)
+        names = [p[0] for p in self._price_items]
+        self._sub_type = ttk.Combobox(body, values=names,
+                                      state="readonly", font=FONT, width=34)
         self._sub_type.grid(row=4, column=1, sticky="ew", padx=(10, 0), pady=5)
-        self._sub_type.current(0)
+        if names:
+            self._sub_type.current(0)
         self._sub_type.bind("<<ComboboxSelected>>", lambda _: self._calc_end())
 
-        # Дата окончания (авто) + превью статуса
-        lbl(5, "Дата окончания")
+        # Цена (авто из прайса)
+        lbl(5, "Цена по прайсу")
+        self._price_lbl = tk.Label(body, text="—", bg=C_BG, fg="#555", font=FONT)
+        self._price_lbl.grid(row=5, column=1, sticky="w", padx=(10, 0))
+
+        # Дата окончания + превью статуса
+        lbl(6, "Дата окончания")
         end_frame = tk.Frame(body, bg=C_BG)
-        end_frame.grid(row=5, column=1, sticky="ew", padx=(10, 0), pady=5)
+        end_frame.grid(row=6, column=1, sticky="ew", padx=(10, 0), pady=5)
 
         self._sub_end_var = tk.StringVar()
         tk.Label(end_frame, textvariable=self._sub_end_var,
                  bg="#f8f9fa", fg="#1a5c35", font=FONT_B,
-                 relief="groove", width=16, anchor="w", padx=6).pack(side="left")
+                 relief="groove", width=18, anchor="w", padx=6).pack(side="left")
 
         self._status_preview = tk.Label(end_frame, text="",
                                         bg=C_BG, fg="#888",
                                         font=("Segoe UI", 9), padx=8)
         self._status_preview.pack(side="left")
 
-        # Студенческий билет
-        self._student_var = tk.BooleanVar()
-        self._student_var.trace_add("write", lambda *_: self._on_student_change())
-        tk.Checkbutton(body,
-                       text=f"Есть студенческий билет  (скидка {cfg.STUDENT_DISCOUNT_PERCENT}%)",
-                       variable=self._student_var,
-                       bg=C_BG, fg=C_TEXT, font=FONT,
-                       activebackground=C_BG, selectcolor=C_BG).grid(
-                           row=6, column=0, columnspan=2, sticky="w", pady=5)
-
-        # Скидка
+        # Скидка (ручная, необязательная)
         lbl(7, "Скидка (%)")
+        disc_frame = tk.Frame(body, bg=C_BG)
+        disc_frame.grid(row=7, column=1, sticky="w", padx=(10, 0), pady=5)
         self._discount_var = tk.StringVar(value="0")
-        ttk.Entry(body, textvariable=self._discount_var,
-                  font=FONT, width=10).grid(row=7, column=1, sticky="w",
-                                            padx=(10, 0), pady=5)
+        ttk.Entry(disc_frame, textvariable=self._discount_var,
+                  font=FONT, width=8).pack(side="left")
+        tk.Label(disc_frame, text="  (0 = без скидки)",
+                 bg=C_BG, fg="#95a5a6", font=("Segoe UI", 8)).pack(side="left")
+        self._discount_var.trace_add("write", lambda *_: self._calc_end())
 
-        # Отметка «больше не клиент» — только при редактировании
+        # Итого к оплате
+        lbl(8, "Итого к оплате")
+        self._total_lbl = tk.Label(body, text="—",
+                                   bg=C_BG, fg="#1a5c35",
+                                   font=("Segoe UI", 11, "bold"))
+        self._total_lbl.grid(row=8, column=1, sticky="w", padx=(10, 0))
+
+        # «Больше не клиент» — только при редактировании
         if self.edit_mode:
             self._left_var = tk.BooleanVar(value=False)
-            self._left_chk = tk.Checkbutton(
-                body,
-                text="⚫ Больше не является клиентом фитнес-клуба",
-                variable=self._left_var,
-                bg=C_BG, fg="#7f8c8d", font=FONT,
-                activebackground=C_BG, selectcolor=C_BG)
-            self._left_chk.grid(row=8, column=0, columnspan=2, sticky="w", pady=5)
+            tk.Checkbutton(body,
+                           text="⚫ Больше не является клиентом фитнес-клуба",
+                           variable=self._left_var,
+                           bg=C_BG, fg="#7f8c8d", font=FONT,
+                           activebackground=C_BG, selectcolor=C_BG).grid(
+                               row=9, column=0, columnspan=2, sticky="w", pady=5)
 
         body.columnconfigure(1, weight=1)
 
@@ -182,15 +194,38 @@ class ClientForm:
                   relief="flat", cursor="hand2",
                   command=self.win.destroy).pack(side="left")
 
-    # ── логика ────────────────────────────────────────────────────────────────
+        self._calc_end()
+
+    # ── логика ───────────────────────────────────────────────────────────────
+
+    def _get_selected_price_item(self):
+        """Вернуть (price, duration_months) для текущего выбора."""
+        name = self._sub_type.get()
+        for n, price, months in self._price_items:
+            if n == name:
+                return price, months
+        return 0, 1
 
     def _calc_end(self):
-        """Пересчитать дату окончания и показать превью статуса."""
         start    = _parse_date(self._sub_start.get())
-        sub_type = self._sub_type.get()
+        price, months = self._get_selected_price_item()
 
-        if start and sub_type in cfg.SUBSCRIPTION_MONTHS:
-            months = cfg.SUBSCRIPTION_MONTHS[sub_type]
+        # цена по прайсу
+        self._price_lbl.config(text=f"{price:,.0f} ₽" if price else "—")
+
+        # скидка
+        try:
+            disc = float(self._discount_var.get().replace(",", "."))
+        except Exception:
+            disc = 0.0
+        total = price * (1 - disc / 100)
+        self._total_lbl.config(text=f"{total:,.0f} ₽" + (f"  (скидка {disc:.0f}%)" if disc else ""))
+
+        # дата окончания
+        if months == 0:
+            self._sub_end_var.set("разовая услуга")
+            self._status_preview.config(text="", fg="#888")
+        elif start:
             end    = _add_months(start, months)
             self._sub_end_var.set(end.strftime("%d.%m.%Y"))
             status = db.compute_status(end.isoformat())
@@ -200,16 +235,8 @@ class ClientForm:
             self._sub_end_var.set("—")
             self._status_preview.config(text="", fg="#888")
 
-    def _on_student_change(self):
-        if self._student_var.get():
-            self._discount_var.set(str(cfg.STUDENT_DISCOUNT_PERCENT))
-        else:
-            self._discount_var.set("0")
-
     def _fill(self, c):
-        """Заполнить форму данными существующего клиента."""
         self._full_name.insert(0, c["full_name"] or "")
-
         if c["birth_date"]:
             try:
                 from datetime import datetime
@@ -229,17 +256,18 @@ class ClientForm:
             except Exception:
                 pass
 
-        types = list(cfg.SUBSCRIPTION_MONTHS.keys())
-        if c["subscription_type"] in types:
-            self._sub_type.current(types.index(c["subscription_type"]))
+        names = [p[0] for p in self._price_items]
+        if c["subscription_type"] in names:
+            self._sub_type.current(names.index(c["subscription_type"]))
+        elif c["subscription_type"]:
+            # тип из истории, которого больше нет в прайсе — показываем как есть
+            self._sub_type.set(c["subscription_type"])
 
-        self._student_var.set(bool(c["has_student_card"]))
         self._discount_var.set(str(int(c["discount_percent"])))
 
         if self.edit_mode:
             self._left_var.set(c["status"] == "left")
 
-        # после заполнения полей — пересчитать дату окончания и статус
         self._calc_end()
 
     def _save(self):
@@ -257,12 +285,17 @@ class ClientForm:
         if not start_date:
             messagebox.showwarning("Ошибка",
                                    "Неверный формат даты оформления.\n"
-                                   "Используйте формат ДД.ММ.ГГГГ")
+                                   "Используйте ДД.ММ.ГГГГ")
             return
 
-        # дата окончания — всегда пересчитываем «вживую», не берём из Label
-        months   = cfg.SUBSCRIPTION_MONTHS[sub_type]
-        end_date = _add_months(start_date, months)
+        price, months = self._get_selected_price_item()
+
+        if months > 0:
+            end_date = _add_months(start_date, months)
+            sub_end_iso = end_date.isoformat()
+        else:
+            end_date    = None
+            sub_end_iso = ""
 
         birth_date = _parse_date(self._birth_date.get().strip())
 
@@ -271,11 +304,11 @@ class ClientForm:
         except Exception:
             discount = 0.0
 
-        # статус — принудительный пересчёт по свежей дате окончания
+        # статус
         if self.edit_mode and self._left_var.get():
             status = "left"
         else:
-            status = db.compute_status(end_date.isoformat())
+            status = db.compute_status(sub_end_iso)
 
         data = {
             "full_name":          full_name,
@@ -283,8 +316,8 @@ class ClientForm:
             "phone":              self._phone.get().strip(),
             "subscription_start": start_date.isoformat(),
             "subscription_type":  sub_type,
-            "subscription_end":   end_date.isoformat(),
-            "has_student_card":   1 if self._student_var.get() else 0,
+            "subscription_end":   sub_end_iso,
+            "has_student_card":   0,
             "discount_percent":   discount,
             "status":             status,
         }
@@ -308,7 +341,6 @@ class ClientForm:
             new_id = result
 
             # первый платёж
-            price = cfg.SUBSCRIPTION_PRICES.get(sub_type, 0)
             total = price * (1 - discount / 100)
             db.add_payment(
                 client_id         = new_id,
@@ -329,8 +361,8 @@ class ClientForm:
 
     def _center(self):
         self.win.update_idletasks()
-        w = 560
-        h = 490 if not self.edit_mode else 520
+        w = 580
+        h = 510 if not self.edit_mode else 540
         x = (self.win.winfo_screenwidth()  - w) // 2
         y = (self.win.winfo_screenheight() - h) // 2
         self.win.geometry(f"{w}x{h}+{x}+{y}")

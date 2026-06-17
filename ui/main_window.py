@@ -110,6 +110,7 @@ class MainWindow:
             ("📥 Импорт Excel",      self._import_excel,    "#e67e22", "#fff"),
             ("💾 Резервная копия",   self._backup,          "#7f8c8d", "#fff"),
             ("📋 Журнал действий",   self._audit_log,       "#2c3e50", "#fff"),
+            ("💰 Прайс-лист",          self._pricelist_editor,"#d35400", "#fff"),
         ]
         for text, cmd, bg, fg in btns:
             tk.Button(toolbar, text=text, command=cmd,
@@ -436,6 +437,10 @@ class MainWindow:
     def _audit_log(self):
         from ui.audit_window import AuditWindow
         AuditWindow(self.root)
+
+    def _pricelist_editor(self):
+        from ui.pricelist_editor import PriceListEditor
+        PriceListEditor(self.root, self.user)
 
     def _logout(self):
         db.log_action(self.user["id"], "LOGOUT",

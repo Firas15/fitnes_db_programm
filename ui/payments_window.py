@@ -7,7 +7,7 @@ from tkinter import ttk, messagebox
 from datetime import date
 
 import database as db
-import config as cfg
+
 
 C_BG     = "#ffffff"
 C_HEADER = "#1abc9c"
@@ -228,7 +228,7 @@ class PaymentForm:
 
         # Тип абонемента
         lbl(1, "Тип абонемента *")
-        types = list(cfg.SUBSCRIPTION_PRICES.keys())
+        types = [r["name"] for r in db.get_price_list(active_only=True)]
         self._type_var = tk.StringVar()
         type_cb = ttk.Combobox(body, textvariable=self._type_var,
                                values=types, state="readonly",
@@ -285,7 +285,8 @@ class PaymentForm:
 
     def _recalc(self):
         sub_type = self._type_var.get()
-        price    = cfg.SUBSCRIPTION_PRICES.get(sub_type, 0)
+        price_row = db.get_price_by_name(sub_type)
+        price = price_row["price"] if price_row else 0
         try:
             disc = float(self._disc_var.get().replace(",", "."))
         except Exception:
@@ -299,7 +300,7 @@ class PaymentForm:
 
     def _fill(self, p):
         self._date_var.set(p["payment_date"])
-        types = list(cfg.SUBSCRIPTION_PRICES.keys())
+        types = [r["name"] for r in db.get_price_list(active_only=True)]
         if p["subscription_type"] in types:
             self._type_var.set(p["subscription_type"])
         self._disc_var.set(str(int(p["discount_percent"])))

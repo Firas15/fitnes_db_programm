@@ -1,6 +1,6 @@
 """
-Окно продления абонемента.
-При продлении автоматически создаётся запись в истории платежей.
+Окно продления абонемента. v4
+Список типов берётся из БД price_list.
 """
 import tkinter as tk
 from tkinter import ttk, messagebox
@@ -8,7 +8,6 @@ from datetime import date
 import calendar
 
 import database as db
-import config as cfg
 
 C_BG     = "#ffffff"
 C_HEADER = "#9b59b6"
@@ -27,12 +26,25 @@ def _add_months(from_date: date, months: int) -> date:
         return from_date.replace(year=year, month=month, day=last)
 
 
+def _parse_date(s: str):
+    from datetime import datetime
+    for fmt in ("%d.%m.%Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(s.strip(), fmt).date()
+        except Exception:
+            pass
+    return None
+
+
 class RenewWindow:
     def __init__(self, parent, user: dict, client, on_save=None):
         self.parent  = parent
         self.user    = user
         self.client  = client
         self.on_save = on_save
+
+        self._price_items = [(r["name"], r["price"], r["duration_months"])
+                             for r in db.get_price_list(active_only=True)]
 
         self.win = tk.Toplevel(parent)
         self.win.title("Продление абонемента")
@@ -52,87 +64,82 @@ class RenewWindow:
         body = tk.Frame(self.win, bg=C_BG, padx=24, pady=16)
         body.pack(fill="both", expand=True)
 
-        def lbl(row, text, col=0):
+        def lbl(row, text):
             tk.Label(body, text=text, bg=C_BG, fg="#2c3e50",
-                     font=FONT, anchor="w").grid(row=row, column=col,
-                                                 sticky="w", pady=6)
+                     font=FONT, anchor="w").grid(row=row, column=0, sticky="w", pady=6)
 
-        # имя клиента (только чтение)
+        # клиент
         lbl(0, "Клиент:")
         tk.Label(body, text=self.client["full_name"],
                  bg=C_BG, fg="#1a3a5c", font=FONT_B).grid(
                      row=0, column=1, sticky="w", padx=10)
 
-        # текущий абонемент
-        lbl(1, "Текущий тип:")
+        # текущий тип
+        lbl(1, "Текущий абонемент:")
         tk.Label(body, text=self.client["subscription_type"] or "—",
                  bg=C_BG, fg="#555", font=FONT).grid(
                      row=1, column=1, sticky="w", padx=10)
 
         # текущее окончание
         lbl(2, "Текущее окончание:")
-        tk.Label(body, text=self.client["subscription_end"] or "—",
-                 bg=C_BG, fg="#e74c3c", font=FONT_B).grid(
-                     row=2, column=1, sticky="w", padx=10)
+        cur_end = self.client["subscription_end"] or "—"
+        tk.Label(body, text=cur_end, bg=C_BG, fg="#e74c3c", font=FONT_B).grid(
+            row=2, column=1, sticky="w", padx=10)
 
         ttk.Separator(body, orient="horizontal").grid(
             row=3, column=0, columnspan=3, sticky="ew", pady=10)
 
         # новый тип
         lbl(4, "Новый абонемент *:")
-        types = list(cfg.SUBSCRIPTION_MONTHS.keys())
-        self._sub_type = ttk.Combobox(body, values=types,
-                                      state="readonly", font=FONT, width=22)
+        names = [p[0] for p in self._price_items]
+        self._sub_type = ttk.Combobox(body, values=names,
+                                      state="readonly", font=FONT, width=34)
         self._sub_type.grid(row=4, column=1, sticky="w", padx=10, pady=6)
-        self._sub_type.current(0)
+        if names:
+            self._sub_type.current(0)
         self._sub_type.bind("<<ComboboxSelected>>", lambda _: self._recalc())
 
-        # дата начала продления
+        # дата начала
         lbl(5, "Начало продления:")
         self._start_var = tk.StringVar(value=date.today().strftime("%d.%m.%Y"))
-        start_entry = ttk.Entry(body, textvariable=self._start_var, font=FONT, width=16)
-        start_entry.grid(row=5, column=1, sticky="w", padx=10, pady=6)
-        start_entry.bind("<FocusOut>", lambda _: self._recalc())
+        ttk.Entry(body, textvariable=self._start_var, font=FONT, width=16).grid(
+            row=5, column=1, sticky="w", padx=10, pady=6)
         tk.Label(body, text="ДД.ММ.ГГГГ", bg=C_BG, fg="#95a5a6",
                  font=("Segoe UI", 8)).grid(row=5, column=2, padx=4)
 
-        # новое окончание (авто)
+        # новое окончание
         lbl(6, "Новое окончание:")
         self._end_var = tk.StringVar()
         tk.Label(body, textvariable=self._end_var,
                  bg="#f0fff4", fg="#1a5c35", font=FONT_B,
-                 relief="groove", width=18, anchor="w", padx=6).grid(
+                 relief="groove", width=20, anchor="w", padx=6).grid(
                      row=6, column=1, sticky="w", padx=10, pady=6)
 
-        # студенческий билет
-        lbl(7, "Студ. билет:")
-        self._student_var = tk.BooleanVar(
-            value=bool(self.client["has_student_card"]))
-        self._student_var.trace_add("write", lambda *_: self._recalc())
-        tk.Checkbutton(body, text=f"Скидка {cfg.STUDENT_DISCOUNT_PERCENT}%",
-                       variable=self._student_var,
-                       bg=C_BG, fg="#2c3e50", font=FONT,
-                       activebackground=C_BG,
-                       selectcolor=C_BG).grid(
-                           row=7, column=1, sticky="w", padx=10)
-
-        # цена до скидки
-        lbl(8, "Стоимость:")
+        # цена
+        lbl(7, "Стоимость:")
         self._price_var = tk.StringVar()
         tk.Label(body, textvariable=self._price_var,
                  bg=C_BG, fg="#555", font=FONT).grid(
-                     row=8, column=1, sticky="w", padx=10)
+                     row=7, column=1, sticky="w", padx=10)
 
-        # итоговая цена
+        # скидка
+        lbl(8, "Скидка (%):")
+        self._disc_var = tk.StringVar(value="0")
+        disc_entry = ttk.Entry(body, textvariable=self._disc_var, font=FONT, width=8)
+        disc_entry.grid(row=8, column=1, sticky="w", padx=10, pady=6)
+        self._disc_var.trace_add("write", lambda *_: self._recalc())
+
+        # итого
         lbl(9, "К оплате:")
         self._total_var = tk.StringVar()
         tk.Label(body, textvariable=self._total_var,
-                 bg=C_BG, fg="#1a5c35", font=("Segoe UI", 12, "bold")).grid(
+                 bg=C_BG, fg="#1a5c35",
+                 font=("Segoe UI", 12, "bold")).grid(
                      row=9, column=1, sticky="w", padx=10)
 
         # комментарий
         lbl(10, "Комментарий:")
-        self._comment = ttk.Entry(body, font=FONT, width=30)
+        self._comment = ttk.Entry(body, font=FONT, width=34)
         self._comment.grid(row=10, column=1, sticky="ew", padx=10, pady=6)
 
         body.columnconfigure(1, weight=1)
@@ -147,7 +154,7 @@ class RenewWindow:
                   command=self._show_payments).pack(side="left", padx=20)
 
         tk.Button(btn_row, text="✅ Продлить",
-                  bg="#9b59b6", fg="#fff", font=FONT_B,
+                  bg=C_HEADER, fg="#fff", font=FONT_B,
                   relief="flat", cursor="hand2",
                   command=self._save).pack(side="right", padx=20)
 
@@ -156,74 +163,69 @@ class RenewWindow:
                   relief="flat", cursor="hand2",
                   command=self.win.destroy).pack(side="right", padx=4)
 
-    def _parse_date(self, s: str):
-        from datetime import datetime
-        for fmt in ("%d.%m.%Y", "%Y-%m-%d"):
-            try:
-                return datetime.strptime(s.strip(), fmt).date()
-            except Exception:
-                pass
-        return None
+    def _get_selected(self):
+        name = self._sub_type.get()
+        for n, price, months in self._price_items:
+            if n == name:
+                return price, months
+        return 0, 1
 
     def _recalc(self):
-        sub_type = self._sub_type.get()
-        months   = cfg.SUBSCRIPTION_MONTHS.get(sub_type, 1)
-        price    = cfg.SUBSCRIPTION_PRICES.get(sub_type, 0)
+        price, months = self._get_selected()
+        self._price_var.set(f"{price:,.0f} ₽")
 
-        start = self._parse_date(self._start_var.get())
-        if start:
+        start = _parse_date(self._start_var.get())
+        if months == 0:
+            self._end_var.set("разовая услуга")
+        elif start:
             end = _add_months(start, months)
             self._end_var.set(end.strftime("%d.%m.%Y"))
         else:
             self._end_var.set("—")
 
-        self._price_var.set(f"{price:,.0f} руб.")
-
-        if self._student_var.get():
-            disc = cfg.STUDENT_DISCOUNT_PERCENT
-        else:
-            disc = float(self.client["discount_percent"] or 0)
-            if not self._student_var.get():
-                disc = 0
+        try:
+            disc = float(self._disc_var.get().replace(",", "."))
+        except Exception:
+            disc = 0.0
 
         total = price * (1 - disc / 100)
-        self._total_var.set(f"{total:,.0f} руб."
-                            + (f"  (скидка {disc:.0f}%)" if disc else ""))
+        self._total_var.set(f"{total:,.0f} ₽" + (f"  (скидка {disc:.0f}%)" if disc else ""))
         self._disc  = disc
         self._price = price
         self._total = total
 
     def _save(self):
-        sub_type = self._sub_type.get()
-        start    = self._parse_date(self._start_var.get())
-        end_str  = self._end_var.get()
-        end      = self._parse_date(end_str)
+        sub_type     = self._sub_type.get()
+        price, months = self._get_selected()
+        start        = _parse_date(self._start_var.get())
 
         if not start:
             messagebox.showwarning("Ошибка", "Неверный формат даты начала.")
             return
-        if not end:
-            messagebox.showwarning("Ошибка", "Ошибка расчёта даты окончания.")
-            return
 
-        # обновить клиента
+        self._recalc()
+
+        if months > 0:
+            end     = _add_months(start, months)
+            end_iso = end.isoformat()
+        else:
+            end_iso = ""
+
         data = dict(self.client)
         data["subscription_type"]  = sub_type
         data["subscription_start"] = start.isoformat()
-        data["subscription_end"]   = end.isoformat()
-        data["has_student_card"]   = 1 if self._student_var.get() else 0
+        data["subscription_end"]   = end_iso
         data["discount_percent"]   = self._disc
-        # удалить ключи, которые не являются столбцами
+        data["has_student_card"]   = self.client["has_student_card"]
         for k in ("id", "created_at", "updated_at"):
             data.pop(k, None)
 
         ok, msg = db.update_client(self.client["id"], data)
         if not ok:
-            messagebox.showerror("Ошибка обновления клиента", msg)
+            messagebox.showerror("Ошибка", msg)
             return
 
-        # создать платёж
-        ok2, msg2 = db.add_payment(
+        db.add_payment(
             client_id         = self.client["id"],
             payment_date      = date.today().isoformat(),
             amount            = self._price,
@@ -232,8 +234,6 @@ class RenewWindow:
             total_amount      = self._total,
             comment           = self._comment.get().strip(),
         )
-        if not ok2:
-            messagebox.showwarning("Платёж не записан", msg2)
 
         db.log_action(self.user["id"], "RENEW_SUBSCRIPTION",
                       "clients", self.client["id"],
@@ -250,7 +250,7 @@ class RenewWindow:
 
     def _center(self):
         self.win.update_idletasks()
-        w, h = 500, 520
+        w, h = 540, 560
         x = (self.win.winfo_screenwidth()  - w) // 2
         y = (self.win.winfo_screenheight() - h) // 2
         self.win.geometry(f"{w}x{h}+{x}+{y}")
