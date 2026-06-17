@@ -1,0 +1,4 @@
+*.db
+dist/
+*.spec
+__pycache__/
