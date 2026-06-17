@@ -1,0 +1,8 @@
+# Электронная база данных учёта клиентов фитнес-клуба
+# Зависимости
+
+# Обязательно для экспорта/импорта Excel
+openpyxl>=3.1.0
+
+# Встроено в Python (не нужно устанавливать):
+# tkinter, sqlite3, hashlib, secrets, datetime, calendar, configparser, shutil
