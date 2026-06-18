@@ -329,11 +329,6 @@ def search_clients(query: str = "", status_filter: str = ""):
     conn = get_connection()
     conditions, params = [], []
 
-    if query:
-        q = f"%{query}%"
-        conditions.append("(full_name LIKE ? OR phone LIKE ?)")
-        params += [q, q]
-
     if status_filter and status_filter != "all":
         conditions.append("status = ?")
         params.append(status_filter)
@@ -343,6 +338,15 @@ def search_clients(query: str = "", status_filter: str = ""):
         _CLIENT_SELECT + where + " ORDER BY full_name", params
     ).fetchall()
     conn.close()
+
+    # Фильтрация по тексту на стороне Python — SQLite LOWER() не поддерживает
+    # кириллицу, поэтому приводим к нижнему регистру через Python
+    if query:
+        q = query.lower()
+        rows = [r for r in rows
+                if q in (r["full_name"] or "").lower()
+                or q in (r["phone"] or "").lower()]
+
     return rows
 
 

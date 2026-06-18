@@ -107,11 +107,6 @@ class PaymentsWindow:
                                    font=FONT_B, anchor="e", padx=16, pady=6)
         self._total_lbl.pack(fill="x")
 
-        tk.Button(self.win, text="Закрыть",
-                  bg="#bdc3c7", fg="#000", font=FONT,
-                  relief="flat", cursor="hand2",
-                  command=self.win.destroy).pack(pady=8)
-
     # ── данные ───────────────────────────────────────────────────────────────
 
     def _load(self):

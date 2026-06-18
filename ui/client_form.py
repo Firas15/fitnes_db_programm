@@ -1,9 +1,9 @@
 """
-Форма добавления / редактирования клиента. v4
-- Список абонементов берётся из БД (таблица price_list)
-- Студенческий чекбокс убран; скидка вводится вручную если нужна
-- Тип с duration_months=0 (разовое) не ставит дату окончания
-- Отображение «(студ)» если название содержит «студ» (без учёта регистра)
+Форма добавления / редактирования клиента. v5
+- Телефон: оператор вводит свободно (+79300700975 или 89300700975),
+  нормализация в +7 (9XX) XXX-XX-XX происходит только при сохранении
+- Список абонементов из БД
+- Статус пересчитывается принудительно при сохранении
 """
 import tkinter as tk
 from tkinter import ttk, messagebox
@@ -47,8 +47,25 @@ def _parse_date(s: str):
     return None
 
 
+def _normalize_phone(raw: str) -> str:
+    """
+    Принимает любой ввод (+79300700975, 89300700975, 9300700975 и т.п.),
+    возвращает +7 (9XX) XXX-XX-XX.
+    Если цифр недостаточно — возвращает исходную строку без изменений.
+    """
+    digits = "".join(c for c in raw if c.isdigit())
+    if digits.startswith("7") and len(digits) == 11:
+        digits = digits[1:]
+    elif digits.startswith("8") and len(digits) == 11:
+        digits = digits[1:]
+
+    if len(digits) != 10:
+        return raw.strip()   # не трогаем — оператор сам разберётся
+
+    return f"+7 ({digits[0:3]}) {digits[3:6]}-{digits[6:8]}-{digits[8:10]}"
+
+
 def _load_price_items():
-    """Вернуть [(name, price, duration_months), ...] из БД."""
     return [(r["name"], r["price"], r["duration_months"])
             for r in db.get_price_list(active_only=True)]
 
@@ -61,7 +78,7 @@ class ClientForm:
         self.on_save   = on_save
         self.edit_mode = client is not None
 
-        self._price_items = _load_price_items()   # [(name, price, months), ...]
+        self._price_items = _load_price_items()
 
         self.win = tk.Toplevel(parent)
         self.win.title("Редактировать клиента" if self.edit_mode else "Добавить клиента")
@@ -107,9 +124,12 @@ class ClientForm:
         tk.Label(body, text="ДД.ММ.ГГГГ", bg=C_BG, fg="#95a5a6",
                  font=("Segoe UI", 8)).grid(row=1, column=2, padx=4)
 
-        # Телефон
+        # Телефон — свободный ввод, нормализация при сохранении
         lbl(2, "Телефон")
         self._phone = entry(2)
+        tk.Label(body, text="+79300700975 или 89300700975",
+                 bg=C_BG, fg="#95a5a6",
+                 font=("Segoe UI", 8)).grid(row=2, column=2, padx=4)
 
         # Дата оформления
         lbl(3, "Дата оформления *")
@@ -130,7 +150,7 @@ class ClientForm:
             self._sub_type.current(0)
         self._sub_type.bind("<<ComboboxSelected>>", lambda _: self._calc_end())
 
-        # Цена (авто из прайса)
+        # Цена по прайсу
         lbl(5, "Цена по прайсу")
         self._price_lbl = tk.Label(body, text="—", bg=C_BG, fg="#555", font=FONT)
         self._price_lbl.grid(row=5, column=1, sticky="w", padx=(10, 0))
@@ -150,7 +170,7 @@ class ClientForm:
                                         font=("Segoe UI", 9), padx=8)
         self._status_preview.pack(side="left")
 
-        # Скидка (ручная, необязательная)
+        # Скидка
         lbl(7, "Скидка (%)")
         disc_frame = tk.Frame(body, bg=C_BG)
         disc_frame.grid(row=7, column=1, sticky="w", padx=(10, 0), pady=5)
@@ -161,7 +181,7 @@ class ClientForm:
                  bg=C_BG, fg="#95a5a6", font=("Segoe UI", 8)).pack(side="left")
         self._discount_var.trace_add("write", lambda *_: self._calc_end())
 
-        # Итого к оплате
+        # Итого
         lbl(8, "Итого к оплате")
         self._total_lbl = tk.Label(body, text="—",
                                    bg=C_BG, fg="#1a5c35",
@@ -199,7 +219,6 @@ class ClientForm:
     # ── логика ───────────────────────────────────────────────────────────────
 
     def _get_selected_price_item(self):
-        """Вернуть (price, duration_months) для текущего выбора."""
         name = self._sub_type.get()
         for n, price, months in self._price_items:
             if n == name:
@@ -207,21 +226,19 @@ class ClientForm:
         return 0, 1
 
     def _calc_end(self):
-        start    = _parse_date(self._sub_start.get())
+        start         = _parse_date(self._sub_start.get())
         price, months = self._get_selected_price_item()
 
-        # цена по прайсу
         self._price_lbl.config(text=f"{price:,.0f} ₽" if price else "—")
 
-        # скидка
         try:
             disc = float(self._discount_var.get().replace(",", "."))
         except Exception:
             disc = 0.0
         total = price * (1 - disc / 100)
-        self._total_lbl.config(text=f"{total:,.0f} ₽" + (f"  (скидка {disc:.0f}%)" if disc else ""))
+        self._total_lbl.config(
+            text=f"{total:,.0f} ₽" + (f"  (скидка {disc:.0f}%)" if disc else ""))
 
-        # дата окончания
         if months == 0:
             self._sub_end_var.set("разовая услуга")
             self._status_preview.config(text="", fg="#888")
@@ -260,7 +277,6 @@ class ClientForm:
         if c["subscription_type"] in names:
             self._sub_type.current(names.index(c["subscription_type"]))
         elif c["subscription_type"]:
-            # тип из истории, которого больше нет в прайсе — показываем как есть
             self._sub_type.set(c["subscription_type"])
 
         self._discount_var.set(str(int(c["discount_percent"])))
@@ -291,7 +307,7 @@ class ClientForm:
         price, months = self._get_selected_price_item()
 
         if months > 0:
-            end_date = _add_months(start_date, months)
+            end_date    = _add_months(start_date, months)
             sub_end_iso = end_date.isoformat()
         else:
             end_date    = None
@@ -304,7 +320,9 @@ class ClientForm:
         except Exception:
             discount = 0.0
 
-        # статус
+        # нормализация телефона при сохранении
+        phone = _normalize_phone(self._phone.get())
+
         if self.edit_mode and self._left_var.get():
             status = "left"
         else:
@@ -313,7 +331,7 @@ class ClientForm:
         data = {
             "full_name":          full_name,
             "birth_date":         birth_date.isoformat() if birth_date else "",
-            "phone":              self._phone.get().strip(),
+            "phone":              phone,
             "subscription_start": start_date.isoformat(),
             "subscription_type":  sub_type,
             "subscription_end":   sub_end_iso,
@@ -340,7 +358,6 @@ class ClientForm:
                 return
             new_id = result
 
-            # первый платёж
             total = price * (1 - discount / 100)
             db.add_payment(
                 client_id         = new_id,
