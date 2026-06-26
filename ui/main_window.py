@@ -67,7 +67,7 @@ class MainWindow:
     def __init__(self, root: tk.Tk, user: dict):
         self.root = root
         self.user = user
-        self.root.title("Фитнес-клуб — Учёт клиентов")
+        self.root.title("Арни — Учёт клиентов")
         self.root.configure(bg=C_BG)
         self.root.state("zoomed")
 
@@ -86,7 +86,7 @@ class MainWindow:
         top.pack(fill="x")
         top.pack_propagate(False)
 
-        tk.Label(top, text="🏋 Фитнес-клуб", bg=C_HEADER,
+        tk.Label(top, text="Арни-фитнес", bg=C_HEADER,
                  fg=C_ACCENT, font=("Segoe UI", 14, "bold")).pack(side="left", padx=18)
 
         tk.Label(top, text=f"Оператор: {self.user['full_name']}",

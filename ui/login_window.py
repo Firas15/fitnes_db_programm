@@ -17,7 +17,7 @@ FONT_H   = ("Segoe UI", 14, "bold")
 class LoginWindow:
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("Вход — Учёт клиентов фитнес-клуба")
+        self.root.title("Вход — Учёт клиентов Арни-фитнес")
         self.root.configure(bg=BG)
         self.root.resizable(False, False)
         self._build()
@@ -27,7 +27,7 @@ class LoginWindow:
         outer = tk.Frame(self.root, bg=BG, padx=50, pady=40)
         outer.pack()
 
-        tk.Label(outer, text="🏋 Фитнес-клуб",
+        tk.Label(outer, text="Арни-Фитнес",
                  bg=BG, fg="#2ecc71", font=("Segoe UI", 13, "bold")).pack()
         tk.Label(outer, text="Электронная база данных учёта клиентов",
                  bg=BG, fg=FG, font=FONT_H, wraplength=360,
